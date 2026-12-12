@@ -1,0 +1,513 @@
+__id__ = "bygaev_visual_ai"
+__name__ = "BYGAEV Visual & AI Suite"
+__author__ = "BYGAEV"
+__description__ = "Локальный предпросмотр профиля и AI для черновиков."
+__version__ = "1.0.0"
+__icon__ = "exteraPlugins/1"
+__sdk_version__ = ">=1.4.6.4"
+__app_version__ = ">=13.1.1"
+
+import base64
+import gzip
+import http.client
+import json
+import re
+import socket
+import threading
+
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+from android_utils import copy_to_clipboard, run_on_ui_thread
+from client_utils import get_last_fragment
+from ui.alert import AlertDialogBuilder
+from ui.settings import Header, Divider, Input, Switch, Text, Selector
+
+
+class CompatibilityLayer:
+    @staticmethod
+    def draft():
+        fragment = get_last_fragment()
+        field = fragment.getChatActivityEnterView()
+        editable = field.getFieldText()
+        text = str(editable.toString()) if editable is not None else ""
+        return (int(fragment.hashCode()), int(fragment.getDialogId()), int(field.hashCode())), text, field
+
+    @staticmethod
+    def context():
+        return get_last_fragment().getParentActivity()
+
+
+class ErrorHandler:
+    messages = {400: "Проверьте текст и параметры.", 401: "Неверный код шлюза.",
+                403: "Проверьте ключ и права проекта OpenAI.", 409: "Ответ не завершён. Измените длину.",
+                413: "Слишком большой запрос.", 422: "Модель или параметры недоступны.",
+                429: "Лимит запросов, бюджета или API.", 502: "Ошибка ответа сервиса.",
+                503: "Шлюз не настроен.", 504: "Время ожидания истекло."}
+
+    @classmethod
+    def describe(cls, err):
+        if isinstance(err, TimeoutError):
+            return cls.messages[504]
+        if isinstance(err, ValueError):
+            return cls.messages.get(err.args[0] if err.args else 0, "Неожиданный ответ шлюза.")
+        return "Не удалось подключиться. Проверьте сеть, HTTPS и адрес шлюза."
+
+
+class AIProvider:
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.conn = None
+
+    def cancel(self):
+        self.stopped.set()
+        sock = getattr(self.conn, "sock", None)
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def perform(self, host, token, body, callback):
+        try:
+            self.conn = http.client.HTTPSConnection(host, timeout=50)
+            if self.stopped.is_set():
+                return
+            self.conn.connect()
+            if self.stopped.is_set():
+                return
+            self.conn.request("POST", "/check" if body is None else "/generate",
+                              json.dumps(body or {}, ensure_ascii=False).encode(),
+                              {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            resp = self.conn.getresponse()
+            if resp.status != 200:
+                raise ValueError(resp.status)
+            data = json.loads(resp.read(262144))
+            if body is None:
+                result = ", ".join(m for m in MODELS if m in data["models"]) or "Нет доступных моделей из списка."
+            else:
+                result = data["answer"]
+                if not isinstance(result, str) or not result.strip():
+                    raise ValueError(502)
+            error = None
+        except Exception as exc:
+            result, error = None, ErrorHandler.describe(exc)
+        finally:
+            if self.conn:
+                self.conn.close()
+        if not self.stopped.is_set():
+            run_on_ui_thread(lambda: callback(result, error))
+
+
+class Diagnostics:
+    last = "Запросов ещё не было"
+
+    def report(self):
+        return ("BYGAEV 1.0.0\nМеню AI: " + ("добавлено" if self.menu else "недоступно") +
+                "\nКод шлюза: " + ("в памяти" if self.auth else "не введён") +
+                "\nПоследняя операция: " + self.last + "\nАнимация: " + self.animation)
+
+
+
+
+TGS = ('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')
+GIFTS = ["Plush Pepe", "Durov’s Cap", "Heart Locket", "Toy Bear", "Scared Cat", "Crystal", "Lucky Star"]
+PALETTE = ["#393065", "#165857", "#812F51", "#22436F", "#45362F"]
+PATTERNS = ["", "✧    ·    ✦    ·    ✧", "◇   ◈   ◇   ◈   ◇", "♡   ·   ♡   ·   ♡"]
+
+
+def digits(value, default, limit):
+    return re.sub("[^0-9]", "", str(value))[:limit] or default
+
+
+class GiftPreviewEngine:
+    def mount(self, context, layout, model, size, resources):
+        from android.widget import ImageView
+        from android.widget import TextView
+        view = ImageView(context)
+        layout.addView(view, size, size)
+        cache = context.getCacheDir()
+
+        def attach(art):
+            if resources["closed"] or not self.active:
+                if art is not None:
+                    self.release({"arts": [art]})
+                return
+            if art is None:
+                self.animation = "резервные значки"
+                fallback = TextView(context)
+                fallback.setGravity(17)
+                fallback.setTextSize(52.0)
+                fallback.setText(["🐸", "🧢", "💝", "🧸", "🙀", "💎", "⭐"][model])
+                layout.addView(fallback, layout.indexOfChild(view), size, size)
+                layout.removeView(view)
+                return
+            resources["arts"].append(art)
+            view.setImageDrawable(art)
+            art.setAutoRepeat(1)
+            art.start()
+
+        def prepare():
+            art = None
+            try:
+                from java.io import File
+                from org.telegram.ui.Components import RLottieDrawable
+                doc = gzip.decompress(base64.b64decode(TGS[model])).decode()
+                path = File(cache, "bygaev-v1-" + str(model) + ".tgs")
+                try:
+                    art = RLottieDrawable(path, doc, size, size, None, False, None, 0, False)
+                except TypeError:
+                    art = RLottieDrawable(path, doc, size, size, None, False, None, 0)
+                if art.getFramesCount() < 2:
+                    art.recycle(False)
+                    art = None
+            except Exception:
+                art = None
+            run_on_ui_thread(lambda: attach(art))
+        threading.Thread(target=prepare, daemon=True).start()
+
+    @staticmethod
+    def release(resources):
+        resources["closed"] = True
+        while resources["arts"]:
+            art = resources["arts"].pop()
+            try:
+                art.stop()
+                art.recycle(True)
+            except Exception:
+                pass
+
+
+class VisualProfileEngine(GiftPreviewEngine):
+    def selected(self):
+        return [self.get_setting("gift", 0), self.get_setting("bg", 0),
+                self.get_setting("pattern", 1), digits(self.get_setting("serial", "1"), "1", 9)]
+
+    def collection(self):
+        try:
+            rows = json.loads(self.get_setting("collection", "[]"))
+            return [r for r in rows if isinstance(r, list) and len(r) == 4 and
+                    all(type(x) is int and 0 <= x < n for x, n in zip(r, (7, 5, 4))) and
+                    isinstance(r[3], str) and re.fullmatch("[0-9]{1,9}", r[3])][:6]
+        except Exception:
+            return []
+
+    def add_gift(self, *_):
+        rows, new = self.collection(), self.selected()
+        if new in rows:
+            rows.remove(new)
+        if len(rows) >= 6:
+            return self.note("На витрине шесть подарков. Удалите один из них.")
+        self.set_setting("collection", json.dumps([new] + rows))
+        self.note("Подарок в начале локальной витрины.")
+
+    def manage(self, *_):
+        rows = self.collection()
+        if not rows:
+            return self.note("Добавьте подарок в витрину.")
+        def pick(_, index):
+            item = rows[index]
+            def update(first):
+                rows.remove(item)
+                if first:
+                    rows.insert(0, item)
+                self.set_setting("collection", json.dumps(rows))
+            dialog = self.box(GIFTS[item[0]] + " #" + item[3])
+            dialog.set_positive_button("В начало", lambda *_: update(True))
+            dialog.set_negative_button("Удалить", lambda *_: update(False))
+            self.present(dialog)
+        self.present(self.box("Управление витриной").set_items(
+            [GIFTS[r[0]] + " #" + r[3] for r in rows], pick))
+
+    def preview(self, showcase=False):
+        from android.widget import LinearLayout, TextView, ScrollView
+        from android.graphics import Color
+        from android.graphics.drawable import GradientDrawable
+        ctx = CompatibilityLayer.context()
+        density = ctx.getResources().getDisplayMetrics().density
+        def dp(x):
+            return int(x * density + .5)
+        scroll = ScrollView(ctx)
+        column = LinearLayout(ctx)
+        column.setOrientation(1)
+        column.setPadding(dp(18), 0, dp(18), dp(12))
+        scroll.addView(column)
+        resources = {"closed": False, "arts": []}
+        rows = self.collection() if showcase else [self.selected()]
+        if not rows:
+            return self.note("Витрина пуста.")
+        self.animation = "TGS"
+        def label(parent, text, size, color="#FFFFFF"):
+            view = TextView(ctx)
+            view.setGravity(17)
+            view.setTextColor(Color.parseColor(color))
+            view.setTextSize(float(size))
+            view.setText(text)
+            parent.addView(view, -1, -2)
+        try:
+            for index, (model, bg, pattern, serial) in enumerate(rows):
+                card = LinearLayout(ctx)
+                card.setOrientation(1)
+                card.setGravity(17)
+                card.setPadding(dp(8), dp(14), dp(8), dp(14))
+                surface = GradientDrawable()
+                surface.setCornerRadius(float(dp(20)))
+                surface.setColor(Color.parseColor(PALETTE[bg]))
+                card.setBackground(surface)
+                if index:
+                    column.addView(TextView(ctx), -1, dp(10))
+                column.addView(card, -1, -2)
+                if not index:
+                    premium = "   ★ Premium" if self.get_setting("star", True) else ""
+                    label(card, "BYGAEV" + premium, 19, "#FFE6A5")
+                    label(card, "+888 " + digits(self.get_setting("phone", "12345678"), "12345678", 8), 15)
+                if pattern:
+                    label(card, PATTERNS[pattern], 17, "#AEFFFFFF")
+                try:
+                    self.mount(ctx, card, model, dp(112 if showcase else 164), resources)
+                except Exception:
+                    self.animation = "резервные значки"
+                    label(card, ["🐸", "🧢", "💝", "🧸", "🙀", "💎", "⭐"][model], 56)
+                label(card, GIFTS[model] + "  #" + serial, 18)
+                if pattern:
+                    label(card, PATTERNS[pattern], 15, "#AEFFFFFF")
+                label(card, "ЛОКАЛЬНЫЙ ПРЕДПРОСМОТР", 11, "#CDFFFFFF")
+            dialog = self.box("Локальная витрина" if showcase else "Локальный профиль")
+            dialog.set_view(scroll, dp(385 if showcase else 335))
+            self.present(dialog.set_positive_button("Закрыть"), lambda: self.release(resources))
+        except Exception:
+            self.release(resources)
+            self.note("Не удалось открыть карточку в этой версии клиента.")
+
+
+MODES = ["Спросить ChatGPT", "Спросить Codex", "Улучшить сообщение", "Перевести сообщение",
+         "Исправить ошибки", "Сократить", "Расширить", "Сгенерировать ответ", "Объяснить код"]
+MODELS = ["gpt-6.1-terra", "gpt-6.2-sol"]
+STYLES = ["Нейтрально", "Дружелюбно", "Официально", "Просто и понятно"]
+LENGTHS = ["Кратко", "Обычно", "Подробно"]
+
+
+class ChatIntegration:
+    def actions(self):
+        if not self.active:
+            return
+        if not self.get_setting("enabled", False):
+            return self.note("Включите AI в настройках BYGAEV.")
+        self.present(self.box("AI для черновика").set_items(MODES, lambda _, i: self.confirm(i)))
+
+    def endpoint(self):
+        host = self.get_setting("host", "").strip().lower()
+        if not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}", host):
+            self.note("Укажите домен HTTPS-шлюза без пути и https:// в настройках.")
+            return None
+        return host
+
+    def unlock(self, continuation):
+        host = self.endpoint()
+        if not host:
+            return
+        if self.auth and self.auth[0] == host:
+            return continuation(host)
+        from android.widget import EditText
+        field = EditText(CompatibilityLayer.context())
+        field.setInputType(129)
+        field.setSingleLine(True)
+        field.setHint("Код шлюза, не ключ OpenAI")
+        if hasattr(field, "setImportantForAutofill"):
+            field.setImportantForAutofill(8)
+        def accept(*_):
+            code = str(field.getText().toString()).strip()
+            field.setText("")
+            if code.startswith("sk-") or not re.fullmatch("[A-Za-z0-9_-]{32,128}", code):
+                return self.note("Нужен отдельный код шлюза из 32–128 символов.")
+            self.auth = (host, code)
+            continuation(host)
+        dialog = self.box("Доступ к " + host, "Код хранится в памяти до отключения.")
+        dialog.set_view(field)
+        dialog.set_positive_button("Продолжить", accept)
+        self.present(dialog.set_negative_button("Отмена"))
+
+    def confirm(self, mode):
+        try:
+            target, original, _ = CompatibilityLayer.draft()
+        except Exception:
+            return self.note("Поле ввода недоступно в этом чате.")
+        if not original.strip() or len(original) > 8000:
+            return self.note("Введите от 1 до 8000 символов в поле сообщения.")
+        get = self.get_setting
+        try:
+            count, cents = int(get("count", "20")), int(get("cents", "30"))
+            if not (1 <= count <= 999 and 1 <= cents <= 9999):
+                raise ValueError()
+        except ValueError:
+            return self.note("Проверьте дневные лимиты в настройках.")
+        model = MODELS[get("code_model", 1) if mode in (1, 8) else get("model", 0)]
+        body = dict(text=original, mode=mode, model=model, language=get("language", "Русский"),
+                    style=STYLES[get("style", 0)], length=get("length", 1),
+                    prompt=get("prompt", ""), count=count, cents=cents)
+        def ask(host):
+            info = ("Передать через " + host + " в OpenAI?\n" + model + " · " + body["language"] +
+                    " · " + body["style"] + " · " + LENGTHS[body["length"]] +
+                    "\nИнструкция: " + (body["prompt"] or "нет") + "\n\nТекст целиком\n" + original)
+            dialog = self.box(MODES[mode], info)
+            dialog.set_positive_button("Передать", lambda *_: self.start(host, body, target))
+            self.present(dialog.set_negative_button("Отмена"))
+        self.unlock(ask)
+
+    def start(self, host, body=None, target=None):
+        if not self.active or not self.auth or self.auth[0] != host or host != self.endpoint():
+            return
+        if self.job:
+            return self.note("Дождитесь завершения предыдущего запроса.")
+        if body and not self.get_setting("enabled", False):
+            return
+        job = self.job = AIProvider()
+        dialog = self.box("Проверка подключения…" if body is None else "Генерация…", host)
+        def stop(*_):
+            if self.job is job:
+                self.cancel()
+                self.last = "Отменено"
+        dialog.set_negative_button("Отменить", stop)
+        self.present(dialog, stop)
+
+        def finish(result, error):
+            if not self.active or self.job is not job:
+                return
+            self.job = None
+            dialog.dismiss()
+            self.last = error or "Успешно"
+            if error:
+                if error == ErrorHandler.messages[401]:
+                    self.auth = None
+                return self.note(error)
+            if body is None:
+                return self.note("Шлюз и OpenAI ответили.\n" + result)
+
+            def insert(*_):
+                try:
+                    now, text, field = CompatibilityLayer.draft()
+                    if now != target or text != body["text"]:
+                        return self.note("Чат или черновик изменился. Вставка отменена.")
+                    field.setFieldText(result.rstrip("\r\n"), True)
+                except Exception:
+                    self.note("Поле ввода недоступно.")
+            answer = self.box("Ответ · " + body["model"], result)
+            answer.set_positive_button("Вставить", insert)
+            answer.set_negative_button("Копия", lambda *_: copy_to_clipboard(result))
+            answer.set_neutral_button("Ещё раз", lambda *_: self.confirm(body["mode"]))
+            self.present(answer)
+        threading.Thread(target=job.perform, args=(host, self.auth[1], body, finish), daemon=True).start()
+
+
+PROFILE = dict(phone="12345678", star=True, gift=0, bg=0, pattern=1, serial="1", collection="[]")
+DEFAULTS = dict(PROFILE, enabled=False, host="", model=0, code_model=1, language="Русский",
+                style=0, length=1, prompt="", count="20", cents="30")
+
+
+class SettingsManager:
+    def reset(self, profile):
+        def apply(*_):
+            if not profile:
+                self.cancel()
+                self.auth = None
+            self.import_settings(PROFILE.copy() if profile else DEFAULTS.copy(), reload_settings=True)
+            self.note("Локальные настройки сброшены.")
+        dialog = self.box("Сбросить оформление?" if profile else "Сбросить все настройки?",
+                          "Локальная витрина будет очищена.")
+        dialog.set_positive_button("Сбросить", apply)
+        self.present(dialog.set_negative_button("Отмена"))
+
+    def visual_settings(self):
+        return [
+            Header("Только локальный предпросмотр"),
+            Input("phone", "Номер после +888", "12345678", subtext="До восьми цифр"),
+            Switch("star", "★ Premium", True),
+            Selector("gift", "Модель подарка", 0, GIFTS),
+            Input("serial", "Номер подарка", "1", subtext="До девяти цифр"),
+            Selector("bg", "Фон", 0, ["Ирис", "Лагуна", "Вишня", "Сапфир", "Какао"]),
+            Selector("pattern", "Узор", 1, ["Без узора", "Искры", "Ромбы", "Сердца"]),
+            Text("◈  Предпросмотр", accent=True, on_click=lambda *_: self.preview()),
+            Text("＋  В витрину", on_click=self.add_gift),
+            Text("Управление витриной", on_click=self.manage),
+            Text("Сбросить оформление", red=True, on_click=lambda *_: self.reset(True)),
+            Divider("Все элементы декоративные. Данные аккаунта не меняются.")]
+
+    def ai_settings(self):
+        return [
+            Header("Responses API"),
+            Input("host", "Домен своего шлюза", "", subtext="Например, ai.example.org"),
+            Selector("model", "Основная модель", 0, MODELS),
+            Selector("code_model", "Модель для кода", 1, MODELS),
+            Input("language", "Язык ответа и перевода", "Русский"),
+            Selector("style", "Стиль", 0, STYLES),
+            Selector("length", "Длина", 1, LENGTHS),
+            Input("prompt", "Дополнительная инструкция", "", subtext="До 900 символов. Не вводите секреты."),
+            Header("Дневной бюджет · UTC"),
+            Input("count", "Запросов в сутки", "20"),
+            Input("cents", "Расход в центах США", "30"),
+            Divider("Шлюз резервирует расчётную стоимость заранее. Действует меньший из лимитов клиента и сервера."),
+            Text("Проверить подключение", accent=True, on_click=lambda *_: self.unlock(self.start)),
+            Text("Забыть код шлюза", on_click=self.forget)]
+
+    def forget(self, *_):
+        self.auth = None
+        self.cancel()
+        self.note("Код удалён из памяти плагина.")
+
+    def create_settings(self):
+        return [
+            Header("BYGAEV  ·  1.0"),
+            Text("◈  Оформление профиля", subtext="Локальный предпросмотр", create_sub_fragment=self.visual_settings),
+            Text("✦  Открыть витрину", on_click=lambda *_: self.preview(True)),
+            Divider(),
+            Switch("enabled", "AI в меню чата", False, on_change=lambda on: None if on else self.cancel()),
+            Text("Модели и подключение", create_sub_fragment=self.ai_settings),
+            Divider("Только текст поля ввода и параметры запроса после подтверждения."),
+            Text("Диагностика", on_click=lambda *_: self.note(self.report())),
+            Text("Сбросить всё", red=True, on_click=lambda *_: self.reset(False))]
+
+
+class PluginCore(SettingsManager, ChatIntegration, VisualProfileEngine, Diagnostics, BasePlugin):
+    def on_plugin_load(self):
+        self.active = True
+        self.dialogs = []
+        self.auth = self.job = None
+        self.animation = "не проверялась"
+        self.menu = self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU,
+            text="✦ AI · BYGAEV", on_click=lambda *_: run_on_ui_thread(self.actions)))
+
+    def on_plugin_unload(self):
+        self.active = False
+        self.auth = None
+        self.cancel()
+        if self.menu:
+            self.remove_menu_item(self.menu)
+            self.menu = None
+        dialogs, self.dialogs = self.dialogs, []
+        run_on_ui_thread(lambda: [d.dismiss() for d in dialogs])
+
+    def cancel(self, *_):
+        if self.job:
+            self.job.cancel()
+            self.job = None
+
+    def present(self, dialog, cleanup=None):
+        def dismissed(*_):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            if cleanup:
+                cleanup()
+        if self.active:
+            self.dialogs.append(dialog)
+            dialog.set_on_dismiss_listener(dismissed)
+            dialog.show()
+        elif cleanup:
+            cleanup()
+
+    def box(self, title, message=None):
+        dialog = AlertDialogBuilder(CompatibilityLayer.context())
+        dialog.set_title(title)
+        if message is not None:
+            dialog.set_message(message)
+        return dialog
+
+    def note(self, message):
+        self.present(self.box("BYGAEV", message).set_positive_button("Понятно"))
