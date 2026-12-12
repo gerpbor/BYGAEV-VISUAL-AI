@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "BYGAEV Visual & AI Suite",
+  "homepage": "https://github.com/gerpbor/BYGAEV-VISUAL-AI",
+  "plugins": [
+    {
+      "id": "bygaev_visual_ai",
+      "name": "BYGAEV Visual & AI Suite",
+      "version": "1.0.0",
+      "author": "BYGAEV",
+      "description": "Локальный предпросмотр профиля и AI для черновиков.",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=13.1.1",
+      "sdk_version": ">=1.4.6.4",
+      "file": "bygaev_visual_ai.plugin",
+      "size": 29929,
+      "sha256": "892e279f052ef8d06747f7748ca3fbe683eba026697cdb5aec7d208b3da80e24",
+      "category": [
+        "appearance",
+        "chats",
+        "integrations"
+      ]
+    }
+  ]
+}
