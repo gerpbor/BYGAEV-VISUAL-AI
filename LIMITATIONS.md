@@ -1,3 +1,9 @@
+# Особенности 1.0.4
+
+Проверены открытые исходники [GiftSheet](https://github.com/exteraSquad/exteraGram/blob/main/TMessagesProj/src/main/java/org/telegram/ui/Gifts/GiftSheet.java) и [ProfileGiftsView](https://github.com/exteraSquad/exteraGram/blob/main/TMessagesProj/src/main/java/org/telegram/ui/Stars/ProfileGiftsView.java). [CustomNFT](https://github.com/Kisyndra1337/CustomNFT-Exteragram-Plugin/tree/4182eeeb555b9f3d7e9b2479a3661db5885c602e) использован как пример поведения закрепления, градиентов и отображения цены. Сторонний код в сборку не включён.
+
+На конкретной сборке AyuGram могут отличаться расположение значков, фон и анимация переходов. Для неподдерживаемой версии CardBackground предусмотрен обычный скруглённый фон, для BottomSheet — диалог. Характеристики и градиент доступны при наличии их на публичной странице. Узор показан названием и редкостью. Цена вводится вручную. Подпись кошелька не подтверждает право собственности.
+
 # Границы совместимости и источники
 
 ## Что пока не подтверждено

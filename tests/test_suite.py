@@ -155,6 +155,45 @@ class Mobile(unittest.TestCase):
         self.assertEqual(items, ["space","A","B","C","cap",footer])
         self.assertEqual(page.list.gifts, ["A","B","C"])
 
+    def test_pins_geometry(self):
+        points = self.m["pin_positions"]
+        for w in [300, 320, 360, 390, 480, 600]:
+            for d in [1, 1.65, 3]:
+                args = (w*d, (w/2-48)*d, 70*d, 96*d, d)
+                all_slots = points(*args, set())
+                self.assertEqual(len(all_slots), 6)
+                for i, (x, y) in enumerate(all_slots):
+                    self.assertTrue(0 <= x and x+36*d <= w*d)
+                    self.assertGreaterEqual(abs(x+18*d-w*d/2), 66*d)
+                    for a, b in all_slots[:i]:
+                        self.assertGreaterEqual((a-x)**2 + (b-y)**2, (36*d)**2)
+                self.assertEqual(points(*args, {0,3}), all_slots[2:])
+        self.assertFalse(points(360, 40, 0, 40, 1, set()))
+        self.assertFalse(points(360, 25, 0, 310, 1, set()))
+
+    def test_collectible_fields(self):
+        info = self.m["gift_details"]('<stop stop-color="#55c49c"><stop stop-color="#3b9977">'
+            '<th>Owner</th><td>private</td><th>Model</th><td>Nurse <mark>1.8%</mark></td>'
+            '<th>Quantity</th><td>56&nbsp;287/57&nbsp;724 issued</td>')
+        self.assertEqual(info, {"Model":"Nurse 1.8%", "Quantity":"56 287/57 724",
+                                "colors":["#55c49c","#3b9977"]})
+        self.assertEqual(self.m["gift_details"](""), {})
+
+    def test_price_and_wallet_labels(self):
+        self.assertEqual(self.p.wallet_label(), "bygaev.ton")
+        self.p.prefs.update(gift=1, serial="1", sample_price="12,25")
+        self.p.set_gift_price()
+        self.p.prefs.update(gift=3, sample_price="55", sample_unit=1)
+        self.p.set_gift_price()
+        self.assertEqual(self.p.saved_map("gift_prices"), {"ToyBear-1":"55 ⭐", "DurovsCap-1":"12.25 TON"})
+        self.p.prefs.update(sample_price="3.3", wallet_label="https://example.org")
+        self.p.set_gift_price()
+        self.assertEqual(self.p.saved_map("gift_prices")["ToyBear-1"], "55 ⭐")
+        self.assertEqual(self.p.wallet_label(), "")
+        self.p.prefs.update(sample_price="")
+        self.p.set_gift_price()
+        self.assertEqual(self.p.saved_map("gift_prices"), {"DurovsCap-1":"12.25 TON"})
+
     def test_public_media(self):
         import gzip
         key = self.m["gift_key"]([1, 0, 0, "001"])

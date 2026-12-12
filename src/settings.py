@@ -1,4 +1,5 @@
-PROFILE = dict(native_profile=True, originals="{}", phone="12345678", star=True, gift=0, bg=0, pattern=1, serial="1", collection="[]")
+PROFILE = dict(avatar_gifts=True, gift_gradient=False, wallet_label="bygaev.ton", sample_price="",
+               sample_unit=0, gift_prices="{}", gift_meta="{}", native_profile=True, originals="{}", phone="12345678", star=True, gift=0, bg=0, pattern=1, serial="1", collection="[]")
 DEFAULTS = dict(PROFILE, enabled=False, host="", model=0, code_model=1, language="Русский",
                 style=0, length=1, prompt="", count="20", cents="30")
 
@@ -23,12 +24,20 @@ class SettingsManager:
             Header("Мой профиль · только на устройстве"),
             Switch("native_profile", "Показывать в моём профиле", True, on_change=lambda on: None if on else run_on_ui_thread(self.clear_native),
                    subtext="После изменений заново откройте свой профиль."),
+            Switch("avatar_gifts", "Подарки вокруг аватара", True, subtext="До шести свободных мест. Порядок задаётся витриной."),
+            Switch("gift_gradient", "Фон коллекционного подарка", False, subtext="Использовать цвета со страницы Telegram вместо фона обычных подарков."),
             Text("Загрузить оригинал из Telegram", on_click=self.fetch_gift,
                  subtext="Выберите ниже коллекцию и номер. Сеть нужна только при загрузке."),
             Input("phone", "Номер после +888", "12345678", subtext="До восьми цифр"),
             Switch("star", "★ Premium", True),
             Selector("gift", "Модель подарка", 0, GIFTS),
             Input("serial", "Номер подарка", "1", subtext="До девяти цифр"),
+            Header("Подробности подарка"),
+            Input("wallet_label", "Подпись кошелька", "bygaev.ton", subtext="Только имя .ton для макета. Не вводите ключи или секретные фразы."),
+            Input("sample_price", "Декоративная цена", "", subtext="Пустое поле при сохранении скрывает цену."),
+            Selector("sample_unit", "Единица цены", 0, ["TON", "Звёзды"]),
+            Text("Сохранить цену для выбранного номера", on_click=self.set_gift_price),
+            Header("Оформление предпросмотра"),
             Selector("bg", "Фон", 0, ["Ирис", "Лагуна", "Вишня", "Сапфир", "Какао"]),
             Selector("pattern", "Узор", 1, ["Без узора", "Искры", "Ромбы", "Сердца"]),
             Text("◈  Предпросмотр", accent=True, on_click=lambda *_: self.preview()),
@@ -61,7 +70,7 @@ class SettingsManager:
 
     def create_settings(self):
         return [
-            Header("BYGAEV  ·  1.0.3"),
+            Header("BYGAEV  ·  1.0.4"),
             Text("Загрузить оригинал подарка", accent=True, on_click=self.fetch_gift),
             Text("◈  Оформление профиля", subtext="Локальный предпросмотр", create_sub_fragment=self.visual_settings),
             Text("✦  Проверить витрину", on_click=lambda *_: self.preview(True)),

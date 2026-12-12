@@ -6,15 +6,15 @@
     {
       "id": "bygaev_visual_ai",
       "name": "BYGAEV Visual & AI Suite",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "author": "BYGAEV",
       "description": "Локальное оформление своего профиля и AI для черновиков.",
       "icon": "exteraPlugins/1",
       "app_version": ">=13.1.1",
       "sdk_version": ">=1.4.6.4",
       "file": "bygaev_visual_ai.plugin",
-      "size": 47378,
-      "sha256": "4916de35ce1420ed3f9ad338e50548c1240f7c15898665b48eb09ff290a50534",
+      "size": 60891,
+      "sha256": "4fa59b3dba392e18bf117d5bb41bd14ab24480f5746fa3dfc6f0807a0c5374c9",
       "category": [
         "appearance",
         "chats",
