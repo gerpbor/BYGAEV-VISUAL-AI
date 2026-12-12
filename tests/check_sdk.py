@@ -27,7 +27,7 @@ for name, cls in classes.items():
     elif name in ("BasePlugin", "AlertDialogBuilder"):
         for n in cls.body:
             if isinstance(n, ast.FunctionDef):
-                functions[name if n.name == "__init__" else n.name] = n.args.args[1:]
+                functions[name if n.name == "__init__" else n.name] = n.args.args[1:] + n.args.kwonlyargs
     else:
         functions[name] = [ast.arg(arg=n.target.id) for n in cls.body if isinstance(n, ast.AnnAssign)]
 used = set()

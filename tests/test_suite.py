@@ -20,7 +20,7 @@ class Base:
     def __init__(self):
         self.prefs = {}
         self.get_setting = self.prefs.get
-        self.add_menu_item = Mock(return_value="ai")
+        self.add_menu_item = Mock(side_effect=lambda item: {1: "ai", 2: "profile"}[item.menu_type])
         self.remove_menu_item = Mock()
 
     def set_setting(self, key, value):
@@ -49,7 +49,7 @@ class Dialog:
 
 
 def load():
-    modules = dict(base_plugin=SimpleNamespace(BasePlugin=Base, MenuItemType=SimpleNamespace(CHAT_ACTION_MENU=1),
+    modules = dict(base_plugin=SimpleNamespace(BasePlugin=Base, MenuItemType=SimpleNamespace(CHAT_ACTION_MENU=1, PROFILE_ACTION_MENU=2),
                                               MenuItemData=SimpleNamespace),
                    android_utils=SimpleNamespace(copy_to_clipboard=Mock(), run_on_ui_thread=lambda fn: fn()),
                    client_utils=SimpleNamespace(get_last_fragment=Mock()))
@@ -73,8 +73,52 @@ class Mobile(unittest.TestCase):
         self.p.actions()
         self.assertEqual(len(self.p.dialogs[-1].events["set_items"][0]), 9)
         self.p.on_plugin_unload()
-        self.p.remove_menu_item.assert_called_once_with("ai")
+        self.p.remove_menu_item.assert_any_call("ai")
+        self.p.remove_menu_item.assert_any_call("profile")
         self.assertFalse(self.p.dialogs or self.p.auth)
+
+    def test_profile_shortcut(self):
+        self.p.resume_profile = Mock()
+        self.p.owner = Mock(return_value=object())
+        item = self.p.add_menu_item.call_args_list[1].args[0]
+        self.assertEqual(item.menu_type, 2)
+        item.on_click({})
+        self.p.resume_profile.assert_called_once()
+        self.p.add_gift()
+        item.on_click({})
+        self.assertEqual(self.p.resume_profile.call_count, 2)
+        self.p.on_plugin_unload()
+        item.on_click({})
+        self.assertEqual(self.p.resume_profile.call_count, 2)
+
+    def test_own_profile_only(self):
+        other = SimpleNamespace(myProfile=False)
+        with patch.dict(sys.modules, {"java.lang.ref": SimpleNamespace(WeakReference=Mock())}):
+            self.p.resume_profile(SimpleNamespace(thisObject=other))
+        self.assertIsNone(self.p.owner_ref)
+        self.p.paint_phone = Mock()
+        adapter = object()
+        row = object()
+        self.p.owner = Mock(return_value=object())
+        self.p.read_view = lambda obj, name: {"listAdapter":adapter, "phoneRow":4}[name]
+        for target, position in [(object(),4),(adapter,2),(adapter,4)]:
+            self.p.bind_phone(SimpleNamespace(thisObject=target,args=[SimpleNamespace(itemView=row),position]))
+        self.p.paint_phone.assert_called_once_with(row)
+
+    def test_public_media(self):
+        import gzip
+        key = self.m["gift_key"]([1, 0, 0, "001"])
+        self.assertEqual(key, "DurovsCap-1")
+        with patch("urllib.request.build_opener") as conn:
+            data = conn.return_value.open.return_value.__enter__.return_value
+            data.status = 200
+            html = b'tgme_gift_model <source type="application/x-tgsticker" srcset="https://cdn4.telesco.pe/file/sticker.tgs?token=example">'
+            data.read.side_effect = [html, gzip.compress(b'{"w":512,"h":512,"layers":[{}]}'), html.replace(b"telesco.pe", b"example.org")]
+            self.assertTrue(self.m["public_gift"](key))
+            with self.assertRaises(ValueError):
+                self.m["public_gift"](key)
+            with self.assertRaises(ValueError):
+                self.m["public_gift"]("../other")
 
     def test_storage_and_reset(self):
         self.p.prefs.update(serial="42", gift=4)

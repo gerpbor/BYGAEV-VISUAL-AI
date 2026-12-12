@@ -1,4 +1,4 @@
-PROFILE = dict(phone="12345678", star=True, gift=0, bg=0, pattern=1, serial="1", collection="[]")
+PROFILE = dict(native_profile=True, originals="{}", phone="12345678", star=True, gift=0, bg=0, pattern=1, serial="1", collection="[]")
 DEFAULTS = dict(PROFILE, enabled=False, host="", model=0, code_model=1, language="Русский",
                 style=0, length=1, prompt="", count="20", cents="30")
 
@@ -9,6 +9,8 @@ class SettingsManager:
             if not profile:
                 self.cancel()
                 self.auth = None
+            self.gift_ticket = None
+            self.clear_native()
             self.import_settings(PROFILE.copy() if profile else DEFAULTS.copy(), reload_settings=True)
             self.note("Локальные настройки сброшены.")
         dialog = self.box("Сбросить оформление?" if profile else "Сбросить все настройки?",
@@ -18,7 +20,11 @@ class SettingsManager:
 
     def visual_settings(self):
         return [
-            Header("Только локальный предпросмотр"),
+            Header("Мой профиль · только на устройстве"),
+            Switch("native_profile", "Показывать в моём профиле", True, on_change=lambda on: None if on else run_on_ui_thread(self.clear_native),
+                   subtext="После изменений заново откройте свой профиль."),
+            Text("Загрузить оригинал из Telegram", on_click=self.fetch_gift,
+                 subtext="Выберите ниже коллекцию и номер. Сеть нужна только при загрузке."),
             Input("phone", "Номер после +888", "12345678", subtext="До восьми цифр"),
             Switch("star", "★ Premium", True),
             Selector("gift", "Модель подарка", 0, GIFTS),
@@ -55,9 +61,10 @@ class SettingsManager:
 
     def create_settings(self):
         return [
-            Header("BYGAEV  ·  1.0"),
+            Header("BYGAEV  ·  1.0.2"),
+            Text("Загрузить оригинал подарка", accent=True, on_click=self.fetch_gift),
             Text("◈  Оформление профиля", subtext="Локальный предпросмотр", create_sub_fragment=self.visual_settings),
-            Text("✦  Открыть витрину", on_click=lambda *_: self.preview(True)),
+            Text("✦  Проверить витрину", on_click=lambda *_: self.preview(True)),
             Divider(),
             Switch("enabled", "AI в меню чата", False, on_change=lambda on: None if on else self.cancel()),
             Text("Модели и подключение", create_sub_fragment=self.ai_settings),
@@ -66,19 +73,44 @@ class SettingsManager:
             Text("Сбросить всё", red=True, on_click=lambda *_: self.reset(False))]
 
 
-class PluginCore(SettingsManager, ChatIntegration, VisualProfileEngine, Diagnostics, BasePlugin):
+class PluginCore(NativeProfile, SettingsManager, ChatIntegration, VisualProfileEngine, Diagnostics, BasePlugin):
     def on_plugin_load(self):
         self.active = True
         self.dialogs = []
         self.auth = self.job = None
         self.animation = "не проверялась"
+        self.install_profile()
         self.menu = self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU,
             text="✦ AI · BYGAEV", on_click=lambda *_: run_on_ui_thread(self.actions)))
+
+        self.profile_menu = self.add_menu_item(MenuItemData(
+            menu_type=MenuItemType.PROFILE_ACTION_MENU, text="BYGAEV · Обновить оформление",
+            on_click=lambda *_: run_on_ui_thread(self.open_local_profile)))
+
+    def open_local_profile(self):
+        if self.active:
+            view = self.owner()
+            if view is None:
+                self.note("Откройте свой профиль заново. Если оформление не появилось, проверьте диагностику BYGAEV.")
+                return
+            from types import SimpleNamespace
+            self.resume_profile(SimpleNamespace(thisObject=view))
 
     def on_plugin_unload(self):
         self.active = False
         self.auth = None
         self.cancel()
+        self.gift_ticket = None
+        for handle in self.native_hooks:
+            try:
+                self.unhook_method(handle)
+            except Exception:
+                pass
+        self.native_hooks = []
+        run_on_ui_thread(self.clear_native)
+        if self.profile_menu:
+            self.remove_menu_item(self.profile_menu)
+            self.profile_menu = None
         if self.menu:
             self.remove_menu_item(self.menu)
             self.menu = None

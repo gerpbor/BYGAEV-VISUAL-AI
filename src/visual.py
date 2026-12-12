@@ -9,7 +9,7 @@ def digits(value, default, limit):
 
 
 class GiftPreviewEngine:
-    def mount(self, context, layout, model, size, resources):
+    def mount(self, context, layout, model, size, resources, encoded=None, key=None):
         from android.widget import ImageView
         from android.widget import TextView
         view = ImageView(context)
@@ -25,8 +25,8 @@ class GiftPreviewEngine:
                 self.animation = "резервные значки"
                 fallback = TextView(context)
                 fallback.setGravity(17)
-                fallback.setTextSize(52.0)
-                fallback.setText(["🐸", "🧢", "💝", "🧸", "🙀", "💎", "⭐"][model])
+                fallback.setTextSize(16.0 if encoded else 52.0)
+                fallback.setText("Ошибка" if encoded else ["🐸", "🧢", "💝", "🧸", "🙀", "💎", "⭐"][model])
                 layout.addView(fallback, layout.indexOfChild(view), size, size)
                 layout.removeView(view)
                 return
@@ -40,8 +40,8 @@ class GiftPreviewEngine:
             try:
                 from java.io import File
                 from org.telegram.ui.Components import RLottieDrawable
-                doc = gzip.decompress(base64.b64decode(TGS[model])).decode()
-                path = File(cache, "bygaev-v1-" + str(model) + ".tgs")
+                doc = gzip.decompress(base64.b64decode(encoded or TGS[model])).decode()
+                path = File(cache, "bygaev-v1-" + (key or str(model)) + ".tgs")
                 try:
                     art = RLottieDrawable(path, doc, size, size, None, False, None, 0, False)
                 except TypeError:
@@ -124,6 +124,7 @@ class VisualProfileEngine(GiftPreviewEngine):
         rows = self.collection() if showcase else [self.selected()]
         if not rows:
             return self.note("Витрина пуста.")
+        originals = self.originals()
         self.animation = "TGS"
         def label(parent, text, size, color="#FFFFFF"):
             view = TextView(ctx)
@@ -152,7 +153,9 @@ class VisualProfileEngine(GiftPreviewEngine):
                 if pattern:
                     label(card, PATTERNS[pattern], 17, "#AEFFFFFF")
                 try:
-                    self.mount(ctx, card, model, dp(112 if showcase else 164), resources)
+                    key = gift_key(rows[index])
+                    self.mount(ctx, card, model, dp(112 if showcase else 164), resources,
+                               originals.get(key), key if key in originals else None)
                 except Exception:
                     self.animation = "резервные значки"
                     label(card, ["🐸", "🧢", "💝", "🧸", "🙀", "💎", "⭐"][model], 56)

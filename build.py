@@ -91,7 +91,7 @@ if __name__ == "__main__":
         raw = badge(i)
         (assets / f"{i}.tgs").write_bytes(raw)
         data.append(base64.b64encode(raw).decode())
-    parts = [(ROOT / "src" / (name + ".py")).read_text() for name in ("core", "visual", "chat", "settings")]
+    parts = [(ROOT / "src" / (name + ".py")).read_text() for name in ("core", "visual", "chat", "native", "settings")]
     code = "\n\n".join(parts).replace("TGS = ()", "TGS = " + repr(tuple(data)))
     compile(code, "bygaev_visual_ai.plugin", "exec")
     (ROOT / "bygaev_visual_ai.plugin").write_text(code)

@@ -1,8 +1,8 @@
 __id__ = "bygaev_visual_ai"
 __name__ = "BYGAEV Visual & AI Suite"
 __author__ = "BYGAEV"
-__description__ = "Локальный предпросмотр профиля и AI для черновиков."
-__version__ = "1.0.0"
+__description__ = "Локальное оформление своего профиля и AI для черновиков."
+__version__ = "1.0.2"
 __icon__ = "exteraPlugins/1"
 __sdk_version__ = ">=1.4.6.4"
 __app_version__ = ">=13.1.1"
@@ -101,7 +101,8 @@ class Diagnostics:
     last = "Запросов ещё не было"
 
     def report(self):
-        return ("BYGAEV 1.0.0\nМеню AI: " + ("добавлено" if self.menu else "недоступно") +
+        return ("BYGAEV 1.0.2\nПрофиль: " + self.native_status + "\nМеню профиля: " + ("добавлено" if self.profile_menu else "недоступно") +
+                "\nМеню AI: " + ("добавлено" if self.menu else "недоступно") +
                 "\nКод шлюза: " + ("в памяти" if self.auth else "не введён") +
                 "\nПоследняя операция: " + self.last + "\nАнимация: " + self.animation)
 
