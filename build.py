@@ -1,4 +1,6 @@
 """Generate original, self-contained TGS badges and assemble the .plugin."""
+import ast
+import hashlib
 import base64
 import gzip
 import json
@@ -93,3 +95,17 @@ if __name__ == "__main__":
     code = "\n\n".join(parts).replace("TGS = ()", "TGS = " + repr(tuple(data)))
     compile(code, "bygaev_visual_ai.plugin", "exec")
     (ROOT / "bygaev_visual_ai.plugin").write_text(code)
+    # GitPluginRepository schema 1. Hash the exact bytes delivered to the client.
+    plugin = ROOT / "bygaev_visual_ai.plugin"
+    raw = plugin.read_bytes()
+    metadata = {node.targets[0].id: node.value.value for node in ast.parse(raw).body
+                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Constant)}
+    entry = {k: metadata[f"__{k}__"] for k in
+             ("id", "name", "version", "author", "description", "icon", "app_version", "sdk_version")}
+    entry.update(file=plugin.name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                 category=["appearance", "chats", "integrations"])
+    index = dict(schema=1, name="BYGAEV Visual & AI Suite",
+                 homepage="https://github.com/gerpbor/BYGAEV-VISUAL-AI", plugins=[entry])
+    (ROOT / "extera-plugins.json").write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n",
+                                              encoding="utf-8")
