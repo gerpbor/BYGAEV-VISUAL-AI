@@ -95,8 +95,10 @@ class NativeProfile:
 
     def install_profile(self):
         self.native_hooks = []
+        self.grid = None
+        self.grid_status = "нет обработчика"
         self.native_status = "нет поддержки"
-        self.owner_ref = self.badge = self.strip = self.gift_ticket = None
+        self.owner_ref = self.badge = self.phone_row = self.gift_ticket = None
         self.media = {}
         try:
             from hook_utils import find_class, get_private_field
@@ -111,6 +113,12 @@ class NativeProfile:
                 if cls is not None:
                     self.native_hooks.extend(self.hook_all_methods(cls, name, after=fn) or [])
             self.native_status = "обработчиков: " + str(len(self.native_hooks))
+            page = find_class("org.telegram.ui.Gifts.ProfileGiftsContainer$Page")
+            if page is not None:
+                handles = self.hook_all_methods(page, "fillItems", after=self.fill_grid) or []
+                if handles:
+                    self.native_hooks.extend(handles)
+                    self.grid_status = "ожидание вкладки"
         except Exception:
             self.native_status = "не удалось подключить интерфейс"
 
@@ -134,6 +142,7 @@ class NativeProfile:
             self.want_star = self.get_setting("star", True)
             self.native_status = "свой профиль открыт"
             self.update_header(param)
+            run_on_ui_thread(lambda: self.refresh_grid(view) if self.active and self.owner() == view else None)
             self.refresh_phone(view)
         except Exception:
             self.native_status = "не удалось открыть свой профиль"
@@ -148,22 +157,10 @@ class NativeProfile:
                 return
             from org.telegram.messenger import R
             from android.graphics import PorterDuff
-            from android.text import SpannableStringBuilder
-            from android.text.style import RelativeSizeSpan
             from java.lang.ref import WeakReference
             star = name.getContext().getDrawable(R.drawable.msg_premium_liststar).mutate()
             star.setColorFilter(-10177025, PorterDuff.Mode.SRC_IN)
-            original = name.getText()
-            if not original:
-                return
-            if self.badge and str(original) == self.badge[2]:
-                original = self.badge[1]
-            label = SpannableStringBuilder(original)
-            start = label.length()
-            label.append(" · локально")
-            label.setSpan(RelativeSizeSpan(0.58), start, label.length(), 33)
-            self.badge = (WeakReference(name), original, str(label), star)
-            name.setText(label)
+            self.badge = (WeakReference(name), star)
             name.setLeftDrawable(star)
         except Exception:
             self.native_status = "звезда недоступна"
@@ -187,75 +184,163 @@ class NativeProfile:
             if self.read_view(view, "listAdapter") != param.thisObject:
                 return
             cell = param.args[0].itemView
-            if self.strip and self.strip[0].get() == cell:
-                self.drop_strip(False)
+            if self.phone_row and self.phone_row[0].get() == cell:
+                self.restore_phone(False)
             if int(param.args[1]) == int(self.read_view(view, "phoneRow")):
                 self.paint_phone(cell)
         except Exception:
             self.native_status = "строка телефона недоступна"
 
     def paint_phone(self, cell):
-        from android.widget import FrameLayout, LinearLayout, HorizontalScrollView
         from java.lang.ref import WeakReference
-        if self.strip:
-            self.drop_strip(True)
-        ctx = cell.getContext()
+        if self.phone_row:
+            self.restore_phone(True)
+        self.phone_row = (WeakReference(cell), cell.textView.getText())
+        cell.textView.setText(self.phone)
+
+    def restore_phone(self, restore):
+        if self.phone_row:
+            ref, original = self.phone_row
+            self.phone_row = None
+            cell = ref.get()
+            if restore and cell is not None and str(cell.textView.getText()) == self.phone:
+                cell.textView.setText(original)
+
+    def grid_rows(self):
+        return [r for r in self.rows if gift_key(r) in self.media]
+
+    def refresh_grid(self, view):
+        try:
+            page = view.sharedMediaLayout.giftsContainer.getCurrentPage()
+            if page is not None and not page.isCollection:
+                page.update(False)
+        except Exception:
+            # The tab may be created lazily. fillItems handles its first visit.
+            pass
+
+    def grid_tile(self, page, row, resources):
+        from android.widget import LinearLayout, TextView
+        from android.graphics import Color
+        from android.graphics.drawable import GradientDrawable
+        from android_utils import OnClickListener
+        ctx = page.getContext()
         density = ctx.getResources().getDisplayMetrics().density
         def dp(x):
             return round(x * density)
-        scroll = HorizontalScrollView(ctx)
-        scroll.setHorizontalScrollBarEnabled(False)
-        line = LinearLayout(ctx)
-        scroll.addView(line)
-        resources = {"closed": False, "arts": []}
-        # Only transient UI references are kept for restoring this exact row.
-        self.strip = (WeakReference(cell), WeakReference(scroll), resources,
-                      cell.textView.getText(), cell.valueTextView.getText())
-        cell.textView.setText(self.phone)
-        cell.valueTextView.setText("Телефон · локально")
-        shown = 0
-        for row in self.rows:
-            key = gift_key(row)
-            if key and key in self.media:
-                self.mount(ctx, line, row[0], dp(44), resources, self.media[key], key)
-                shown += 1
-        if shown:
-            width = max(dp(44), min(dp(44 * shown), int(ctx.getResources().getDisplayMetrics().widthPixels * .33)))
-            params = FrameLayout.LayoutParams(width, dp(46), 21)
-            params.rightMargin = dp(15)
-            cell.addView(scroll, params)
-        self.native_status = "номер показан, оригиналов: " + str(shown)
+        tile = LinearLayout(ctx)
+        tile.setGravity(17)
+        tile.setOrientation(1)
+        bg = GradientDrawable()
+        bg.setColor(Color.parseColor(PALETTE[row[1]]))
+        bg.setCornerRadius(float(dp(11)))
+        tile.setBackground(bg)
+        tile.setContentDescription(GIFTS[row[0]] + " #" + row[3])
+        key = gift_key(row)
+        self.mount(ctx, tile, row[0], dp(78), resources, self.media[key], key)
+        serial = TextView(ctx)
+        serial.setTextSize(11.0)
+        serial.setTextColor(-1)
+        serial.setGravity(17)
+        serial.setText("#" + row[3])
+        tile.addView(serial, -1, dp(18))
+        tile.setOnClickListener(OnClickListener(lambda *_: self.inspect_gift(row)))
+        return tile
 
-    def drop_strip(self, restore):
-        if not self.strip:
+    def inspect_gift(self, row):
+        if not self.active or gift_key(row) not in self.media:
             return
-        ref, child, resources, first, second = self.strip
-        self.strip = None
+        from android.widget import LinearLayout
+        ctx = CompatibilityLayer.context()
+        layout = LinearLayout(ctx)
+        layout.setGravity(17)
+        size = round(190 * ctx.getResources().getDisplayMetrics().density)
+        resources = {"closed": False, "arts": []}
+        key = gift_key(row)
+        self.mount(ctx, layout, row[0], size, resources, self.media[key], key)
+        dialog = self.box(GIFTS[row[0]] + " #" + row[3], "Предпросмотр оформления")
+        dialog.set_view(layout, size)
+        self.present(dialog.set_positive_button("Закрыть"), lambda: self.release(resources))
+
+    def tile_items(self, page, rows):
+        from org.telegram.ui.Components import UItem
+        from java.lang.ref import WeakReference
+        if self.grid and self.grid[0].get() == page:
+            return self.grid[1]
+        self.release_grid()
+        resources = {"closed": False, "arts": []}
+        tiles = []
+        self.grid = (WeakReference(page), tiles, resources)
         try:
-            cell = ref.get()
-            if cell is not None:
-                if child.get() is not None:
-                    cell.removeView(child.get())
-                if restore and str(cell.valueTextView.getText()) == "Телефон · локально":
-                    cell.textView.setText(first)
-                    cell.valueTextView.setText(second)
-        finally:
+            for index, row in enumerate(rows):
+                tile = self.grid_tile(page, row, resources)
+                item = UItem.asCustom(tile, 106)
+                item.id = -719500 - index
+                item.setSpanCount(1)
+                item.setTransparent(True)
+                tiles.append(item)
+        except Exception:
+            self.release_grid()
+            raise
+        return tiles
+
+    def fill_grid(self, param):
+        try:
+            owner = self.owner()
+            if not self.active or owner is None or not self.media:
+                return
+            page = param.thisObject
+            if page.isCollection or page.isReordering() or page.list is None:
+                return
+            container = self.read_view(page, "parent")
+            if container is None or self.read_view(container, "fragment") != owner:
+                return
+            if page.list.hasFilters() or page.list.loading or not page.list.endReached:
+                return
+            rows = self.grid_rows()
+            if not rows:
+                self.grid_status = "нет загрузок для витрины"
+                return
+            items = param.args[0]
+            # Preserve the leading spacer, native gifts and their adapter positions.
+            # The client's full-width footer begins after the last gift.
+            pos = 1 + page.list.gifts.size()
+            if items.size() <= pos or items.get(pos).spanCount == 1:
+                return
+            for tile in self.tile_items(page, rows):
+                items.add(pos, tile)
+                pos += 1
+            self.grid_status = "добавлено: " + str(len(rows))
+        except Exception as exc:
+            self.grid_status = "ошибка сетки " + type(exc).__name__
+
+    def release_grid(self):
+        if self.grid:
+            ref, tiles, resources = self.grid
+            self.grid = None
+            for item in tiles:
+                item.view.setOnClickListener(None)
             self.release(resources)
 
     def destroy_profile(self, param):
         if param.thisObject == self.owner():
-            self.clear_native()
+            self.clear_native(False)
 
-    def clear_native(self):
+    def clear_native(self, refresh=True):
+        owner = self.owner()
         self.owner_ref = None
         self.media = {}
-        self.drop_strip(True)
+        self.restore_phone(True)
         if self.badge:
-            ref, original, label, star = self.badge
+            ref, star = self.badge
             self.badge = None
             name = ref.get()
-            if name is not None:
-                if str(name.getText()) == label:
-                    name.setText(original)
-                if name.getLeftDrawable() == star:
-                    name.setLeftDrawable(0)
+            if name is not None and name.getLeftDrawable() == star:
+                name.setLeftDrawable(0)
+        if self.grid:
+            page = self.grid[0].get()
+            self.release_grid()
+            if refresh and owner is not None and page is not None:
+                try:
+                    page.update(False)
+                except Exception:
+                    pass

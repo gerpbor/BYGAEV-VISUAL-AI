@@ -105,6 +105,56 @@ class Mobile(unittest.TestCase):
             self.p.bind_phone(SimpleNamespace(thisObject=target,args=[SimpleNamespace(itemView=row),position]))
         self.p.paint_phone.assert_called_once_with(row)
 
+    def test_phone_keeps_native_subtitle(self):
+        cell = Mock()
+        cell.textView.getText.return_value = "old"
+        self.p.phone = "+888 00000000"
+        weak = SimpleNamespace(WeakReference=lambda v: SimpleNamespace(get=lambda: v))
+        with patch.dict(sys.modules, {"java.lang.ref": weak}):
+            self.p.paint_phone(cell)
+            cell.textView.setText.assert_called_once_with(self.p.phone)
+            cell.valueTextView.setText.assert_not_called()
+            cell.addView.assert_not_called()
+            cell.textView.getText.return_value = self.p.phone
+            self.p.restore_phone(True)
+            cell.textView.setText.assert_called_with("old")
+
+    def test_grid_inserts_after_owned_gifts_only(self):
+        class Items(list):
+            size = list.__len__
+            get = list.__getitem__
+            add = list.insert
+        owner = object()
+        page = SimpleNamespace(isCollection=False, isReordering=lambda: False,
+                               parent=SimpleNamespace(fragment=owner),
+                               list=SimpleNamespace(loading=False, endReached=True, hasFilters=lambda: False,
+                                                    gifts=Items(["A","B","C"])))
+        self.p.owner = lambda: owner
+        self.p.read_view = getattr
+        self.p.rows = [[1,0,1,"1"], [0,0,1,"2"]]
+        self.p.media = {"DurovsCap-1":"tgs"}
+        self.p.tile_items = Mock(return_value=["cap"])
+        footer = SimpleNamespace(spanCount=-1)
+        items = Items(["space","A","B","C",footer])
+        param = SimpleNamespace(thisObject=page, args=[items, None])
+        page.isCollection = True
+        self.p.fill_grid(param)
+        page.isCollection = False
+        page.parent.fragment = object()
+        self.p.fill_grid(param)
+        page.parent.fragment = owner
+        page.list.loading = True
+        self.p.fill_grid(param)
+        page.list.loading = False
+        page.isReordering = lambda: True
+        self.p.fill_grid(param)
+        self.p.tile_items.assert_not_called()
+        page.isReordering = lambda: False
+        self.p.fill_grid(param)
+        self.p.tile_items.assert_called_once_with(page, [self.p.rows[0]])
+        self.assertEqual(items, ["space","A","B","C","cap",footer])
+        self.assertEqual(page.list.gifts, ["A","B","C"])
+
     def test_public_media(self):
         import gzip
         key = self.m["gift_key"]([1, 0, 0, "001"])

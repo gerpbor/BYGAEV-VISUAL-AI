@@ -61,7 +61,7 @@ class SettingsManager:
 
     def create_settings(self):
         return [
-            Header("BYGAEV  ·  1.0.2"),
+            Header("BYGAEV  ·  1.0.3"),
             Text("Загрузить оригинал подарка", accent=True, on_click=self.fetch_gift),
             Text("◈  Оформление профиля", subtext="Локальный предпросмотр", create_sub_fragment=self.visual_settings),
             Text("✦  Проверить витрину", on_click=lambda *_: self.preview(True)),
